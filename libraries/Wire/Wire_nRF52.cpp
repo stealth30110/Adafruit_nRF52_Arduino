@@ -289,10 +289,28 @@ uint8_t TwoWire::endTransmission()
 // rxQuantity must not exceed 1023 because TWIM RXD.MAXCNT is 10-bit.
 uint8_t TwoWire::writeThenRead(uint8_t address, const uint8_t *txBuffer, size_t txQuantity, uint8_t *rxBuffer, size_t rxQuantity)
 {
-  if (txQuantity == 0 || rxQuantity == 0)
+  if (!startWriteThenRead(address, txBuffer, txQuantity, rxBuffer, rxQuantity))
   {
     return 4;
   }
+
+  uint32_t timeout = 1000000u;
+  while (!transferDone() && --timeout);
+
+  return finishTransfer();
+}
+
+// The same transaction without the wait: EasyDMA carries it out by itself, so
+// the caller is free until transferDone(). Nothing else may use this TwoWire
+// between startWriteThenRead() and finishTransfer().
+bool TwoWire::startWriteThenRead(uint8_t address, const uint8_t *txBuffer, size_t txQuantity, uint8_t *rxBuffer, size_t rxQuantity)
+{
+  if (txQuantity == 0 || rxQuantity == 0)
+  {
+    return false;
+  }
+
+  _transferRxQuantity = rxQuantity;
 
   _p_twim->ADDRESS = address;
 
@@ -309,13 +327,22 @@ uint8_t TwoWire::writeThenRead(uint8_t address, const uint8_t *txBuffer, size_t 
   __DMB();
   _p_twim->TASKS_STARTTX = 0x1UL;
 
-  uint32_t timeout = 1000000u;
-  while (!_p_twim->EVENTS_STOPPED && !_p_twim->EVENTS_ERROR && --timeout);
+  return true;
+}
 
+bool TwoWire::transferDone(void)
+{
+  return _p_twim->EVENTS_STOPPED || _p_twim->EVENTS_ERROR;
+}
+
+// Called before transferDone(), it stops the transaction and returns 4.
+uint8_t TwoWire::finishTransfer(void)
+{
   _p_twim->SHORTS = 0;
 
-  if (_p_twim->EVENTS_ERROR || timeout == 0)
+  if (_p_twim->EVENTS_ERROR || !_p_twim->EVENTS_STOPPED)
   {
+    const bool gaveUp = !_p_twim->EVENTS_ERROR;
     _p_twim->EVENTS_ERROR = 0x0UL;
 
     uint32_t error    = _p_twim->ERRORSRC;
@@ -326,7 +353,7 @@ uint8_t TwoWire::writeThenRead(uint8_t address, const uint8_t *txBuffer, size_t 
     while (!_p_twim->EVENTS_STOPPED);
     _p_twim->EVENTS_STOPPED = 0x0UL;
 
-    if (timeout == 0) return 4;
+    if (gaveUp) return 4;
     if (error == TWIM_ERRORSRC_ANACK_Msk) return 2;
     if (error == TWIM_ERRORSRC_DNACK_Msk) return 3;
     return 4;
@@ -334,7 +361,7 @@ uint8_t TwoWire::writeThenRead(uint8_t address, const uint8_t *txBuffer, size_t 
 
   _p_twim->EVENTS_STOPPED = 0x0UL;
 
-  if (_p_twim->RXD.AMOUNT != rxQuantity)
+  if (_p_twim->RXD.AMOUNT != _transferRxQuantity)
   {
     return 4;
   }

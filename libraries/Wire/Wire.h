@@ -78,6 +78,15 @@ public:
     //   4 = other errorf
     uint8_t writeThenRead(uint8_t address, const uint8_t *txBuffer, size_t txQuantity, uint8_t *rxBuffer, size_t rxQuantity);
 
+    // writeThenRead() in steps, for a caller that has other work during a
+    // long read: start it, do that work until transferDone(), then take the
+    // result (as writeThenRead returns it) with finishTransfer(). The buffers
+    // must stay valid, and nothing else may use this TwoWire, until then.
+    // finishTransfer() before transferDone() stops the transaction.
+    bool startWriteThenRead(uint8_t address, const uint8_t *txBuffer, size_t txQuantity, uint8_t *rxBuffer, size_t rxQuantity);
+    bool transferDone(void);
+    uint8_t finishTransfer(void);
+
     virtual int available(void);
     virtual int read(void);
     virtual int peek(void);
@@ -108,6 +117,9 @@ public:
 
     bool master;
     bool receiving;
+
+    // what the transaction in flight is to bring (startWriteThenRead)
+    size_t _transferRxQuantity;
     bool transmissionBegun;
     bool suspended;
 
